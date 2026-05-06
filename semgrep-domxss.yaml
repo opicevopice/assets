@@ -1,0 +1,657 @@
+rules:
+  ###########################################################################
+  # DOM XSS - taint flow: attacker-controlled source -> dangerous sink
+  ###########################################################################
+
+  - id: dom-xss-tainted-html-or-js-sink
+    mode: taint
+    languages:
+      - javascript
+      - typescript
+    severity: ERROR
+    message: "Potential DOM XSS: attacker-controlled data reaches a dangerous HTML/JS sink"
+    metadata:
+      category: security
+      cwe:
+        - "CWE-79: Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"
+      owasp:
+        - A03:2021 - Injection
+      technology:
+        - browser
+        - javascript
+        - typescript
+      confidence: MEDIUM
+
+    pattern-sources:
+      - pattern-either:
+          # URL / location
+          - pattern: location
+          - pattern: window.location
+          - pattern: document.location
+          - pattern: location.href
+          - pattern: window.location.href
+          - pattern: document.location.href
+          - pattern: location.search
+          - pattern: window.location.search
+          - pattern: location.hash
+          - pattern: window.location.hash
+          - pattern: location.pathname
+          - pattern: window.location.pathname
+          - pattern: document.URL
+          - pattern: document.documentURI
+          - pattern: document.baseURI
+          - pattern: new URLSearchParams(location.search).get(...)
+          - pattern: new URLSearchParams(window.location.search).get(...)
+          - pattern: new URL($URL).searchParams.get(...)
+
+          # Referrer / window data
+          - pattern: document.referrer
+          - pattern: window.name
+
+          # Cookies
+          - pattern: document.cookie
+
+          # Web storage
+          - pattern: localStorage.getItem(...)
+          - pattern: sessionStorage.getItem(...)
+          - pattern: localStorage[$KEY]
+          - pattern: sessionStorage[$KEY]
+          - pattern: localStorage.$KEY
+          - pattern: sessionStorage.$KEY
+
+          # DOM-read sources
+          - pattern: $EL.getAttribute(...)
+          - pattern: $EL.dataset.$KEY
+          - pattern: $EL.value
+
+          # postMessage event data
+          - patterns:
+              - pattern-inside: |
+                  window.addEventListener("message", function($EVENT) {
+                    ...
+                  })
+              - pattern: $EVENT.data
+          - patterns:
+              - pattern-inside: |
+                  window.addEventListener("message", ($EVENT) => {
+                    ...
+                  })
+              - pattern: $EVENT.data
+          - patterns:
+              - pattern-inside: |
+                  $OBJ.onmessage = function($EVENT) {
+                    ...
+                  }
+              - pattern: $EVENT.data
+          - patterns:
+              - pattern-inside: |
+                  $OBJ.onmessage = ($EVENT) => {
+                    ...
+                  }
+              - pattern: $EVENT.data
+
+    pattern-sanitizers:
+      - pattern-either:
+          # Prefer explicit HTML sanitizer
+          - pattern: DOMPurify.sanitize(...)
+          - pattern: $DOMPURIFY.sanitize(...)
+
+          # Trusted Types, if the codebase uses it properly
+          - pattern: trustedTypes.createPolicy(...).createHTML(...)
+          - pattern: $POLICY.createHTML(...)
+
+          # Project-specific sanitizers - rename/remove podle reality v codebase
+          - pattern: sanitizeHtml(...)
+          - pattern: escapeHtml(...)
+          - pattern: htmlEncode(...)
+
+    pattern-sinks:
+      - pattern-either:
+          # HTML parsing / insertion
+          - patterns:
+              - pattern: $EL.innerHTML = $SINK
+              - focus-metavariable: $SINK
+          - patterns:
+              - pattern: $EL.outerHTML = $SINK
+              - focus-metavariable: $SINK
+          - patterns:
+              - pattern: $EL.insertAdjacentHTML($POS, $SINK)
+              - focus-metavariable: $SINK
+          - patterns:
+              - pattern: document.write($SINK)
+              - focus-metavariable: $SINK
+          - patterns:
+              - pattern: document.writeln($SINK)
+              - focus-metavariable: $SINK
+          - patterns:
+              - pattern: $RANGE.createContextualFragment($SINK)
+              - focus-metavariable: $SINK
+
+          # iframe HTML
+          - patterns:
+              - pattern: $EL.srcdoc = $SINK
+              - focus-metavariable: $SINK
+
+          # JavaScript execution
+          - patterns:
+              - pattern: eval($SINK)
+              - focus-metavariable: $SINK
+          - patterns:
+              - pattern: Function($SINK)
+              - focus-metavariable: $SINK
+          - patterns:
+              - pattern: new Function($SINK)
+              - focus-metavariable: $SINK
+          - patterns:
+              - pattern: setTimeout($SINK, ...)
+              - focus-metavariable: $SINK
+          - patterns:
+              - pattern: setInterval($SINK, ...)
+              - focus-metavariable: $SINK
+
+          # Script element content
+          - patterns:
+              - pattern: $SCRIPT.text = $SINK
+              - focus-metavariable: $SINK
+          - patterns:
+              - pattern: $SCRIPT.textContent = $SINK
+              - focus-metavariable: $SINK
+          - patterns:
+              - pattern: $SCRIPT.innerHTML = $SINK
+              - focus-metavariable: $SINK
+
+          # jQuery DOM insertion
+          - patterns:
+              - pattern: $(...).html($SINK)
+              - focus-metavariable: $SINK
+          - patterns:
+              - pattern: $(...).append($SINK)
+              - focus-metavariable: $SINK
+          - patterns:
+              - pattern: $(...).prepend($SINK)
+              - focus-metavariable: $SINK
+          - patterns:
+              - pattern: $(...).before($SINK)
+              - focus-metavariable: $SINK
+          - patterns:
+              - pattern: $(...).after($SINK)
+              - focus-metavariable: $SINK
+          - patterns:
+              - pattern: $(...).replaceWith($SINK)
+              - focus-metavariable: $SINK
+
+  ###########################################################################
+  # High-confidence direct sink rules
+  ###########################################################################
+
+  - id: dom-xss-innerHTML-assignment
+    languages:
+      - javascript
+      - typescript
+    severity: WARNING
+    message: "Potential DOM XSS: assignment to innerHTML"
+    metadata:
+      category: security
+      cwe:
+        - "CWE-79"
+      confidence: LOW
+    patterns:
+      - pattern: $EL.innerHTML = $X
+      - pattern-not: $EL.innerHTML = "..."
+      - pattern-not: $EL.innerHTML = '...'
+      - pattern-not: $EL.innerHTML = `...`
+
+  - id: dom-xss-outerHTML-assignment
+    languages:
+      - javascript
+      - typescript
+    severity: WARNING
+    message: "Potential DOM XSS: assignment to outerHTML"
+    metadata:
+      category: security
+      cwe:
+        - "CWE-79"
+      confidence: LOW
+    patterns:
+      - pattern: $EL.outerHTML = $X
+      - pattern-not: $EL.outerHTML = "..."
+      - pattern-not: $EL.outerHTML = '...'
+      - pattern-not: $EL.outerHTML = `...`
+
+  - id: dom-xss-insertAdjacentHTML
+    languages:
+      - javascript
+      - typescript
+    severity: WARNING
+    message: "Potential DOM XSS: insertAdjacentHTML parses input as HTML"
+    metadata:
+      category: security
+      cwe:
+        - "CWE-79"
+      confidence: MEDIUM
+    patterns:
+      - pattern: $EL.insertAdjacentHTML($POS, $X)
+      - pattern-not: $EL.insertAdjacentHTML($POS, "...")
+      - pattern-not: $EL.insertAdjacentHTML($POS, '...')
+      - pattern-not: $EL.insertAdjacentHTML($POS, `...`)
+
+  - id: dom-xss-document-write
+    languages:
+      - javascript
+      - typescript
+    severity: ERROR
+    message: "Potential DOM XSS: document.write() parses input as HTML"
+    metadata:
+      category: security
+      cwe:
+        - "CWE-79"
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: document.write($X)
+          - pattern: document.writeln($X)
+      - pattern-not: document.write("...")
+      - pattern-not: document.write('...')
+      - pattern-not: document.write(`...`)
+      - pattern-not: document.writeln("...")
+      - pattern-not: document.writeln('...')
+      - pattern-not: document.writeln(`...`)
+
+  - id: dom-xss-createContextualFragment
+    languages:
+      - javascript
+      - typescript
+    severity: WARNING
+    message: "Potential DOM XSS: createContextualFragment() parses input as HTML"
+    metadata:
+      category: security
+      cwe:
+        - "CWE-79"
+      confidence: MEDIUM
+    patterns:
+      - pattern: $RANGE.createContextualFragment($X)
+      - pattern-not: $RANGE.createContextualFragment("...")
+      - pattern-not: $RANGE.createContextualFragment('...')
+      - pattern-not: $RANGE.createContextualFragment(`...`)
+
+  - id: dom-xss-srcdoc-assignment
+    languages:
+      - javascript
+      - typescript
+    severity: ERROR
+    message: "Potential DOM XSS: iframe srcdoc assignment parses input as HTML"
+    metadata:
+      category: security
+      cwe:
+        - "CWE-79"
+      confidence: MEDIUM
+    patterns:
+      - pattern: $EL.srcdoc = $X
+      - pattern-not: $EL.srcdoc = "..."
+      - pattern-not: $EL.srcdoc = '...'
+      - pattern-not: $EL.srcdoc = `...`
+
+  - id: dom-xss-eval
+    languages:
+      - javascript
+      - typescript
+    severity: ERROR
+    message: "Potential DOM XSS/code injection: eval() executes dynamic code"
+    metadata:
+      category: security
+      cwe:
+        - "CWE-95: Improper Neutralization of Directives in Dynamically Evaluated Code"
+      confidence: HIGH
+    pattern: eval(...)
+
+  - id: dom-xss-function-constructor
+    languages:
+      - javascript
+      - typescript
+    severity: ERROR
+    message: "Potential DOM XSS/code injection: Function constructor executes dynamic code"
+    metadata:
+      category: security
+      cwe:
+        - "CWE-95"
+      confidence: HIGH
+    pattern-either:
+      - pattern: Function(...)
+      - pattern: new Function(...)
+
+  - id: dom-xss-settimeout-string-literal
+    languages:
+      - javascript
+      - typescript
+    severity: ERROR
+    message: "Potential DOM XSS/code injection: setTimeout() with string uses implicit eval"
+    metadata:
+      category: security
+      cwe:
+        - "CWE-95"
+      confidence: HIGH
+    pattern-either:
+      - pattern: setTimeout("...", ...)
+      - pattern: setTimeout('...', ...)
+      - pattern: setTimeout(`...`, ...)
+
+  - id: dom-xss-setinterval-string-literal
+    languages:
+      - javascript
+      - typescript
+    severity: ERROR
+    message: "Potential DOM XSS/code injection: setInterval() with string uses implicit eval"
+    metadata:
+      category: security
+      cwe:
+        - "CWE-95"
+      confidence: HIGH
+    pattern-either:
+      - pattern: setInterval("...", ...)
+      - pattern: setInterval('...', ...)
+      - pattern: setInterval(`...`, ...)
+
+  - id: dom-xss-script-content-assignment
+    languages:
+      - javascript
+      - typescript
+    severity: ERROR
+    message: "Potential DOM XSS/code injection: script element content assignment"
+    metadata:
+      category: security
+      cwe:
+        - "CWE-79"
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: $SCRIPT.text = $X
+      - pattern: $SCRIPT.textContent = $X
+      - pattern: $SCRIPT.innerHTML = $X
+
+  ###########################################################################
+  # Attribute / URL sinks
+  ###########################################################################
+
+  - id: dom-xss-dangerous-event-handler-attribute
+    languages:
+      - javascript
+      - typescript
+    severity: ERROR
+    message: "Potential DOM XSS: dynamic value assigned to event-handler attribute"
+    metadata:
+      category: security
+      cwe:
+        - "CWE-79"
+      confidence: HIGH
+    pattern-either:
+      - pattern: $EL.setAttribute("onclick", $X)
+      - pattern: $EL.setAttribute("ondblclick", $X)
+      - pattern: $EL.setAttribute("onerror", $X)
+      - pattern: $EL.setAttribute("onload", $X)
+      - pattern: $EL.setAttribute("onmouseover", $X)
+      - pattern: $EL.setAttribute("onmouseenter", $X)
+      - pattern: $EL.setAttribute("onmouseleave", $X)
+      - pattern: $EL.setAttribute("onfocus", $X)
+      - pattern: $EL.setAttribute("onblur", $X)
+      - pattern: $EL.setAttribute("onsubmit", $X)
+      - pattern: $EL.setAttribute("onchange", $X)
+      - pattern: $EL.setAttribute("oninput", $X)
+
+  - id: dom-xss-dangerous-url-attribute-assignment
+    languages:
+      - javascript
+      - typescript
+    severity: WARNING
+    message: "Potential DOM XSS/open redirect: dynamic value assigned to URL-bearing attribute/property"
+    metadata:
+      category: security
+      cwe:
+        - "CWE-79"
+        - "CWE-601: URL Redirection to Untrusted Site"
+      confidence: LOW
+    pattern-either:
+      - pattern: $EL.href = $X
+      - pattern: $EL.src = $X
+      - pattern: $EL.action = $X
+      - pattern: $EL.formAction = $X
+      - pattern: $EL.setAttribute("href", $X)
+      - pattern: $EL.setAttribute("src", $X)
+      - pattern: $EL.setAttribute("action", $X)
+      - pattern: $EL.setAttribute("formaction", $X)
+
+  - id: dom-xss-javascript-url-literal
+    languages:
+      - javascript
+      - typescript
+    severity: ERROR
+    message: "Potential DOM XSS: javascript: URL assigned to navigation sink"
+    metadata:
+      category: security
+      cwe:
+        - "CWE-79"
+      confidence: HIGH
+    pattern-either:
+      - pattern: $EL.href = "javascript:..."
+      - pattern: $EL.href = 'javascript:...'
+      - pattern: $EL.src = "javascript:..."
+      - pattern: $EL.src = 'javascript:...'
+      - pattern: $EL.setAttribute("href", "javascript:...")
+      - pattern: $EL.setAttribute("href", 'javascript:...')
+      - pattern: location.href = "javascript:..."
+      - pattern: location.href = 'javascript:...'
+      - pattern: window.open("javascript:...", ...)
+      - pattern: window.open('javascript:...', ...)
+
+  - id: dom-xss-location-navigation-assignment
+    languages:
+      - javascript
+      - typescript
+    severity: WARNING
+    message: "Potential open redirect / DOM XSS: dynamic navigation assignment"
+    metadata:
+      category: security
+      cwe:
+        - "CWE-601"
+        - "CWE-79"
+      confidence: LOW
+    pattern-either:
+      - pattern: location = $X
+      - pattern: window.location = $X
+      - pattern: document.location = $X
+      - pattern: location.href = $X
+      - pattern: window.location.href = $X
+      - pattern: document.location.href = $X
+      - pattern: location.assign($X)
+      - pattern: location.replace($X)
+      - pattern: window.open($X, ...)
+
+  ###########################################################################
+  # jQuery sinks
+  ###########################################################################
+
+  - id: dom-xss-jquery-html
+    languages:
+      - javascript
+      - typescript
+    severity: WARNING
+    message: "Potential DOM XSS: jQuery .html() parses input as HTML"
+    metadata:
+      category: security
+      cwe:
+        - "CWE-79"
+      confidence: MEDIUM
+    pattern: $(...).html($X)
+
+  - id: dom-xss-jquery-dom-insertion
+    languages:
+      - javascript
+      - typescript
+    severity: WARNING
+    message: "Potential DOM XSS: jQuery DOM insertion method may parse input as HTML"
+    metadata:
+      category: security
+      cwe:
+        - "CWE-79"
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: $(...).append($X)
+      - pattern: $(...).prepend($X)
+      - pattern: $(...).before($X)
+      - pattern: $(...).after($X)
+      - pattern: $(...).replaceWith($X)
+
+  ###########################################################################
+  # postMessage without origin validation
+  ###########################################################################
+
+  - id: dom-xss-postmessage-no-origin-check
+    languages:
+      - javascript
+      - typescript
+    severity: WARNING
+    message: "Potential DOM XSS: postMessage handler uses event.data without obvious origin check"
+    metadata:
+      category: security
+      cwe:
+        - "CWE-20: Improper Input Validation"
+        - "CWE-79"
+      confidence: LOW
+    patterns:
+      - pattern-either:
+          - pattern: |
+              window.addEventListener("message", function($EVENT) {
+                ...
+                $SINK($EVENT.data, ...)
+                ...
+              })
+          - pattern: |
+              window.addEventListener("message", ($EVENT) => {
+                ...
+                $SINK($EVENT.data, ...)
+                ...
+              })
+      - pattern-not-inside: |
+          if ($EVENT.origin === "...") {
+            ...
+          }
+      - pattern-not-inside: |
+          if ($EVENT.origin == "...") {
+            ...
+          }
+      - pattern-not-inside: |
+          if (ALLOWED_ORIGINS.includes($EVENT.origin)) {
+            ...
+          }
+      - pattern-not-inside: |
+          if ($ALLOWED.includes($EVENT.origin)) {
+            ...
+          }
+
+  ###########################################################################
+  # Source inventory rules - useful for audit, not vulnerability by itself
+  ###########################################################################
+
+  - id: dom-xss-source-location
+    languages:
+      - javascript
+      - typescript
+    severity: INFO
+    message: "DOM XSS source: location-derived value accessed"
+    metadata:
+      category: security
+      confidence: LOW
+    pattern-either:
+      - pattern: location.href
+      - pattern: window.location.href
+      - pattern: document.location.href
+      - pattern: location.search
+      - pattern: window.location.search
+      - pattern: location.hash
+      - pattern: window.location.hash
+      - pattern: location.pathname
+      - pattern: window.location.pathname
+      - pattern: document.URL
+      - pattern: document.documentURI
+      - pattern: document.baseURI
+      - pattern: new URLSearchParams(location.search).get(...)
+      - pattern: new URLSearchParams(window.location.search).get(...)
+
+  - id: dom-xss-source-referrer-window-name-cookie
+    languages:
+      - javascript
+      - typescript
+    severity: INFO
+    message: "DOM XSS source: referrer/window.name/cookie value accessed"
+    metadata:
+      category: security
+      confidence: LOW
+    pattern-either:
+      - pattern: document.referrer
+      - pattern: window.name
+      - pattern: document.cookie
+
+  - id: dom-xss-source-web-storage
+    languages:
+      - javascript
+      - typescript
+    severity: INFO
+    message: "DOM XSS source: Web Storage value accessed"
+    metadata:
+      category: security
+      confidence: LOW
+    pattern-either:
+      - pattern: localStorage.getItem(...)
+      - pattern: sessionStorage.getItem(...)
+      - pattern: localStorage[$KEY]
+      - pattern: sessionStorage[$KEY]
+      - pattern: localStorage.$KEY
+      - pattern: sessionStorage.$KEY
+
+  - id: dom-xss-source-postmessage-event-data
+    languages:
+      - javascript
+      - typescript
+    severity: INFO
+    message: "DOM XSS source: postMessage event.data accessed"
+    metadata:
+      category: security
+      confidence: LOW
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-inside: |
+                  window.addEventListener("message", function($EVENT) {
+                    ...
+                  })
+              - pattern: $EVENT.data
+          - patterns:
+              - pattern-inside: |
+                  window.addEventListener("message", ($EVENT) => {
+                    ...
+                  })
+              - pattern: $EVENT.data
+          - patterns:
+              - pattern-inside: |
+                  $OBJ.onmessage = function($EVENT) {
+                    ...
+                  }
+              - pattern: $EVENT.data
+          - patterns:
+              - pattern-inside: |
+                  $OBJ.onmessage = ($EVENT) => {
+                    ...
+                  }
+              - pattern: $EVENT.data
+
+  - id: dom-xss-source-dom-read
+    languages:
+      - javascript
+      - typescript
+    severity: INFO
+    message: "DOM XSS source candidate: value read from DOM"
+    metadata:
+      category: security
+      confidence: LOW
+    pattern-either:
+      - pattern: $EL.getAttribute(...)
+      - pattern: $EL.dataset.$KEY
+      - pattern: $EL.value
